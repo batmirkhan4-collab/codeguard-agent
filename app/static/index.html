@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CodeGuard Agent</title>
+<style>
+  :root { --bg:#0f1115; --card:#181b22; --text:#e6e8ee; --muted:#9aa1b2; --accent:#5b8cff;
+          --critical:#ff4d6d; --high:#ff8c42; --medium:#f4c542; --low:#4fc3a1; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width: 900px; margin: 0 auto; padding: 48px 20px; }
+  h1 { margin:0 0 6px; font-size: 32px; }
+  p.lead { color:var(--muted); margin:0 0 28px; }
+  form { display:flex; gap:10px; }
+  input { flex:1; padding:14px; border-radius:10px; border:1px solid #2a2f3a; background:var(--card); color:var(--text); font-size:16px; }
+  button { padding:14px 22px; border:0; border-radius:10px; background:var(--accent); color:#fff; font-size:16px; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:wait; }
+  #status { color:var(--muted); margin:18px 0; }
+  .summary { background:var(--card); padding:16px; border-radius:12px; margin-bottom:18px; }
+  .tools { font-size:13px; color:var(--muted); margin-top:8px; }
+  .finding { background:var(--card); border-radius:12px; padding:16px; margin-bottom:12px; border-left:5px solid var(--muted); }
+  .finding.critical { border-color:var(--critical); } .finding.high { border-color:var(--high); }
+  .finding.medium { border-color:var(--medium); } .finding.low { border-color:var(--low); }
+  .finding.fp { opacity:.55; }
+  .head { display:flex; justify-content:space-between; gap:10px; align-items:baseline; }
+  .badge { font-size:12px; text-transform:uppercase; font-weight:700; padding:3px 8px; border-radius:6px; background:#2a2f3a; }
+  .where { color:var(--muted); font-size:13px; margin:4px 0 10px; }
+  pre { background:#0b0d11; padding:12px; border-radius:8px; overflow-x:auto; font-size:13px; }
+  details summary { cursor:pointer; color:var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>🛡️ CodeGuard Agent</h1>
+  <p class="lead">Paste a public GitHub repo. Real scanners find the issues, Claude explains them and writes the fix.</p>
+  <form id="f">
+    <input id="url" placeholder="https://github.com/owner/repo" required>
+    <button id="go">Scan</button>
+  </form>
+  <div id="status"></div>
+  <div id="out"></div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+$("f").onsubmit = async (e) => {
+  e.preventDefault();
+  $("go").disabled = true; $("out").innerHTML = "";
+  $("status").textContent = "Cloning and scanning… this can take a minute.";
+  try {
+    const res = await fetch("/api/scan", { method:"POST", headers:{"Content-Type":"application/json"},
+                                           body: JSON.stringify({ repo_url: $("url").value }) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Scan failed");
+    render(data);
+    $("status").textContent = "";
+  } catch (err) {
+    $("status").textContent = "⚠️ " + err.message;
+  } finally {
+    $("go").disabled = false;
+  }
+};
+
+function render(data) {
+  const tools = Object.entries(data.tools).map(([k, v]) => `${esc(k)}: ${esc(v)}`).join(" · ");
+  let html = `<div class="summary"><b>${data.findings.length} findings</b> — ${esc(data.summary)}
+              <div class="tools">${tools}</div></div>`;
+  for (const f of data.findings) {
+    const ai = f.ai || {};
+    const sev = ai.severity || f.severity;
+    html += `<div class="finding ${esc(sev)} ${ai.false_positive ? "fp" : ""}">
+      <div class="head"><b>${esc(ai.title || f.rule)}</b>
+        <span class="badge">${esc(sev)}${ai.false_positive ? " · likely false positive" : ""}</span></div>
+      <div class="where">${esc(f.file)}:${f.line} · found by ${esc(f.tool)}</div>
+      <p>${esc(ai.explanation || f.message)}</p>
+      ${f.snippet ? `<pre>${esc(f.snippet)}</pre>` : ""}
+      ${ai.fix ? `<details open><summary>Suggested fix</summary><pre>${esc(ai.fix)}</pre></details>` : ""}
+    </div>`;
+  }
+  $("out").innerHTML = html;
+}
+</script>
+</body>
+</html>

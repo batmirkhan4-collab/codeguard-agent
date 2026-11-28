@@ -1,0 +1,41 @@
+# 🛡️ CodeGuard Agent
+
+**Paste a GitHub repo, get real security bugs explained in plain English, with ready fixes.**
+
+CodeGuard combines real static analysis tools with Claude:
+
+1. **Find** – [semgrep](https://semgrep.dev) (SQL injection, XSS, command injection…), [gitleaks](https://github.com/gitleaks/gitleaks) (hardcoded secrets) and [osv-scanner](https://github.com/google/osv-scanner) (dependencies with known CVEs) scan the code. Findings come from these tools, so they are real, not AI guesses.
+2. **Explain** – Claude reads each finding with the surrounding code, filters likely false positives, and explains the risk so a beginner understands it.
+3. **Fix** – Claude writes a concrete patch for each issue.
+
+Built for GenHacks 2026 (track: AI, Agentic Systems, Cybersecurity & Dev Tools).
+
+## Run locally
+
+Needs Python 3.10+ and git.
+
+```bash
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -r requirements.txt     # also installs semgrep
+cp .env.example .env                # then paste your Anthropic API key into .env
+uvicorn app.main:app --reload
+```
+
+Open http://localhost:8000 and paste a repo URL.
+
+Optional but recommended: install [gitleaks](https://github.com/gitleaks/gitleaks#installing) and [osv-scanner](https://google.github.io/osv-scanner/installation/). Missing tools are skipped and shown as "not installed".
+
+## Try it
+
+`demo-vulnerable-app/` is a tiny Flask app with bugs planted on purpose (secret, SQL injection, XSS, command injection, old dependencies). Push this repo to GitHub and scan your own repo URL to see every scanner fire.
+
+## Stack
+
+FastAPI · plain HTML/JS · semgrep · gitleaks · osv-scanner · Claude (`claude-opus-5-5`, structured JSON output)
+
+## Roadmap
+
+- [x] Scan → explain → fix
+- [ ] "Open a Pull Request" button that applies the fix
+- [ ] Deploy online
