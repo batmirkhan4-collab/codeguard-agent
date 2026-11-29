@@ -1,12 +1,18 @@
 """CodeGuard Agent web server.
 
-Run:  uvicorn app.main:app --reload
+Run:  uvicorn app.main:app --host 0.0.0.0 --port 8000
 Then open http://localhost:8000
+
+A scan can take a few minutes (cloning, three scanners, the AI step), longer than
+proxies like GitHub Codespaces keep a request open. So POST /api/scan only starts
+a background job and returns its id; the page then polls GET /api/scan/{id}.
 """
 
 import os
 import shutil
 import subprocess
+import threading
+import uuid
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -20,6 +26,7 @@ from app import ai, gemini, offline, scanners  # noqa: E402  (after load_dotenv 
 
 app = FastAPI(title="CodeGuard Agent")
 STATIC = Path(__file__).parent / "static"
+JOBS: dict[str, dict] = {}   # job id -> {"state": running|done|error, "step": str, "result"/"error": ...}
 
 
 class ScanRequest(BaseModel):
@@ -32,24 +39,46 @@ def index():
 
 
 @app.post("/api/scan")
-def scan(req: ScanRequest):
-    print(f"[codeguard] scanning {req.repo_url}", flush=True)
+def start_scan(req: ScanRequest):
+    if not scanners.GITHUB_URL.match(req.repo_url.strip()):
+        raise HTTPException(400, "Please paste a public GitHub repo URL like https://github.com/owner/repo")
+    job_id = uuid.uuid4().hex[:12]
+    JOBS[job_id] = {"state": "running", "step": "Cloning the repo…"}
+    threading.Thread(target=run_scan, args=(job_id, req.repo_url), daemon=True).start()
+    return {"job_id": job_id}
+
+
+@app.get("/api/scan/{job_id}")
+def scan_status(job_id: str):
+    if job_id not in JOBS:
+        raise HTTPException(404, "Unknown scan (the server may have restarted). Please scan again.")
+    return JOBS[job_id]
+
+
+def run_scan(job_id: str, repo_url: str):
+    job = JOBS[job_id]
+    print(f"[codeguard] scanning {repo_url}", flush=True)
     try:
-        repo = scanners.clone_repo(req.repo_url)
-    except ValueError as e:
-        raise HTTPException(400, str(e))
+        repo = scanners.clone_repo(repo_url)
     except subprocess.CalledProcessError:
-        raise HTTPException(400, "Could not clone the repo. Is it public?")
+        job.update(state="error", error="Could not clone the repo. Is it public?")
+        return
+    except Exception as e:
+        job.update(state="error", error=str(e))
+        return
 
     try:
+        job["step"] = "Running scanners (semgrep, gitleaks, osv-scanner)…"
         findings, status = scanners.scan(repo)
         print(f"[codeguard] scanners: {status}", flush=True)
         raw = [f.to_dict() for f in findings]
+
         # try the AI engines in order; if one has no key or fails, use the next one
         review, mode, errors = None, "offline", []
         for name, key, engine in [("claude", "ANTHROPIC_API_KEY", ai),
                                   ("gemini", "GEMINI_API_KEY", gemini)]:
-            if review is None and os.getenv(key):
+            if review is None and raw and os.getenv(key):
+                job["step"] = f"AI ({name.capitalize()}) is explaining {len(raw)} findings and writing fixes…"
                 try:
                     review, mode = engine.explain(raw), name
                 except Exception as e:  # bad key, no credits, rate limit, network error
@@ -63,6 +92,11 @@ def scan(req: ScanRequest):
         by_index = {item["index"]: item for item in review.get("items", [])}
         merged = [{**f, "ai": by_index.get(i)} for i, f in enumerate(raw)]
         total = status.pop("total", len(raw))
-        return {"repo": req.repo_url, "mode": mode, "tools": status, "total": total, "summary": review["summary"], "findings": merged}
+        job.update(state="done", result={"repo": repo_url, "mode": mode, "tools": status, "total": total,
+                                         "summary": review["summary"], "findings": merged})
+        print(f"[codeguard] done ({mode})", flush=True)
+    except Exception as e:
+        print(f"[codeguard] scan failed: {e!r}", flush=True)
+        job.update(state="error", error=f"Scan failed: {e}")
     finally:
         shutil.rmtree(repo.parent, ignore_errors=True)
