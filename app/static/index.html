@@ -28,6 +28,9 @@
   .where { color:var(--muted); font-size:13px; margin:4px 0 10px; }
   pre { background:#0b0d11; padding:12px; border-radius:8px; overflow-x:auto; font-size:13px; }
   details summary { cursor:pointer; color:var(--accent); }
+  .pr { margin-top:10px; font-size:14px; color:var(--muted); }
+  .pr a { color:var(--accent); }
+  button.small { padding:8px 14px; font-size:14px; }
 </style>
 </head>
 <body>
@@ -57,24 +60,48 @@ async function api(url, options) {
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
+// ask the server for a background job's status every 2 seconds until it is done
+async function waitForJob(job_id, onStep) {
+  const started = Date.now();
+  while (true) {
+    await sleep(2000);
+    let job;
+    try { job = await api(`/api/scan/${job_id}`); }
+    catch (err) { if (err.message.includes("Failed to fetch")) continue; throw err; } // network blip: retry
+    if (job.state === "done") return job.result;
+    if (job.state === "error") throw new Error(job.error);
+    onStep(`${job.step} (${Math.round((Date.now() - started) / 1000)}s)`);
+  }
+}
+
+let lastScan = null;
+
+async function openPR(i, btn) {
+  const out = $(`pr-${i}`);
+  btn.disabled = true;
+  out.textContent = "Starting…";
+  try {
+    const { job_id } = await api("/api/fix", { method:"POST", headers:{"Content-Type":"application/json"},
+                                               body: JSON.stringify({ repo_url: lastScan.repo, finding: lastScan.findings[i] }) });
+    const result = await waitForJob(job_id, (s) => out.textContent = s);
+    out.innerHTML = `✅ Pull request opened: <a href="${esc(result.pr_url)}" target="_blank">${esc(result.pr_url)}</a>`;
+  } catch (err) {
+    out.textContent = "⚠️ " + err.message;
+    btn.disabled = false;
+  }
+}
+
 $("f").onsubmit = async (e) => {
   e.preventDefault();
   $("go").disabled = true; $("out").innerHTML = "";
   $("status").textContent = "Starting…";
-  const started = Date.now();
   try {
     // 1) start the scan in the background, 2) ask for its status every 2 seconds
     const { job_id } = await api("/api/scan", { method:"POST", headers:{"Content-Type":"application/json"},
                                                 body: JSON.stringify({ repo_url: $("url").value.trim() }) });
-    while (true) {
-      await sleep(2000);
-      let job;
-      try { job = await api(`/api/scan/${job_id}`); }
-      catch (err) { if (err.message.includes("Failed to fetch")) continue; throw err; } // network blip: retry
-      if (job.state === "done") { render(job.result); $("status").textContent = ""; break; }
-      if (job.state === "error") throw new Error(job.error);
-      $("status").textContent = `${job.step} (${Math.round((Date.now() - started) / 1000)}s)`;
-    }
+    const result = await waitForJob(job_id, (step) => $("status").textContent = step);
+    render(result);
+    $("status").textContent = "";
   } catch (err) {
     $("status").textContent = "⚠️ " + err.message;
   } finally {
@@ -83,10 +110,12 @@ $("f").onsubmit = async (e) => {
 };
 
 function render(data) {
+  lastScan = data;
+  const canFix = data.mode !== "offline";
   const tools = Object.entries(data.tools).map(([k, v]) => `${esc(k)}: ${esc(v)}`).join(" · ");
   let html = `<div class="summary"><b>${data.total > data.findings.length ? `Top ${data.findings.length} of ${data.total} findings` : `${data.findings.length} findings`}</b> · <span class="badge">${({claude: "AI: Claude", gemini: "AI: Gemini"})[data.mode] || "offline mode"}</span><br>${esc(data.summary)}
               <div class="tools">${tools}</div></div>`;
-  for (const f of data.findings) {
+  data.findings.forEach((f, i) => {
     const ai = f.ai || {};
     const sev = ai.severity || f.severity;
     html += `<div class="finding ${esc(sev)} ${ai.false_positive ? "fp" : ""}">
@@ -97,8 +126,10 @@ function render(data) {
       ${ai.explanation && f.message ? `<p class="where">Scanner note (${esc(f.rule)}): ${esc(f.message)}</p>` : ""}
       ${f.snippet ? `<pre>${esc(f.snippet)}</pre>` : ""}
       ${ai.fix ? `<details open><summary>Suggested fix</summary><pre>${esc(ai.fix)}</pre></details>` : ""}
+      ${canFix && f.tool !== "osv-scanner" && !ai.false_positive
+        ? `<div class="pr"><button class="small" onclick="openPR(${i}, this)">🔧 Open Pull Request with fix</button> <span id="pr-${i}"></span></div>` : ""}
     </div>`;
-  }
+  });
   $("out").innerHTML = html;
 }
 </script>

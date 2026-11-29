@@ -22,7 +22,7 @@ from pydantic import BaseModel
 
 load_dotenv()
 
-from app import ai, gemini, offline, scanners  # noqa: E402  (after load_dotenv so the API key is set)
+from app import ai, gemini, github_pr, offline, scanners  # noqa: E402  (after load_dotenv so the API key is set)
 
 app = FastAPI(title="CodeGuard Agent")
 STATIC = Path(__file__).parent / "static"
@@ -31,6 +31,11 @@ JOBS: dict[str, dict] = {}   # job id -> {"state": running|done|error, "step": s
 
 class ScanRequest(BaseModel):
     repo_url: str
+
+
+class FixRequest(BaseModel):
+    repo_url: str
+    finding: dict
 
 
 @app.get("/")
@@ -45,6 +50,33 @@ def start_scan(req: ScanRequest):
     job_id = uuid.uuid4().hex[:12]
     JOBS[job_id] = {"state": "running", "step": "Cloning the repo…"}
     threading.Thread(target=run_scan, args=(job_id, req.repo_url), daemon=True).start()
+    return {"job_id": job_id}
+
+
+@app.post("/api/fix")
+def start_fix(req: FixRequest):
+    """Open a pull request that fixes one finding (runs in the background like a scan)."""
+    engine = ai if os.getenv("ANTHROPIC_API_KEY") else gemini if os.getenv("GEMINI_API_KEY") else None
+    if engine is None:
+        raise HTTPException(400, "Fixing needs an AI: add ANTHROPIC_API_KEY or GEMINI_API_KEY to .env.")
+    if not os.getenv("GITHUB_TOKEN"):
+        raise HTTPException(400, "Add GITHUB_TOKEN to .env to open pull requests (see README).")
+    job_id = uuid.uuid4().hex[:12]
+    JOBS[job_id] = {"state": "running", "step": "Starting…"}
+
+    def run():
+        job = JOBS[job_id]
+        try:
+            url = github_pr.open_fix_pr(req.repo_url, req.finding, engine, step=lambda s: job.update(step=s))
+            job.update(state="done", result={"pr_url": url})
+            print(f"[codeguard] opened {url}", flush=True)
+        except github_pr.FixError as e:
+            job.update(state="error", error=str(e))
+        except Exception as e:
+            print(f"[codeguard] fix failed: {e!r}", flush=True)
+            job.update(state="error", error=f"Fix failed: {type(e).__name__}: {e}"[:300])
+
+    threading.Thread(target=run, daemon=True).start()
     return {"job_id": job_id}
 
 

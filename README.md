@@ -35,6 +35,18 @@ Open http://localhost:8000 and paste a repo URL.
 
 Optional but recommended: install [gitleaks](https://github.com/gitleaks/gitleaks#installing) and [osv-scanner](https://google.github.io/osv-scanner/installation/). Missing tools are skipped and shown as "not installed".
 
+## Open a Pull Request with the fix 🔧
+
+With an AI key (Claude or Gemini) every finding gets an **"Open Pull Request with fix"** button.
+CodeGuard then acts as an agent:
+
+1. reads the file from GitHub,
+2. asks the AI for the smallest safe edit (search/replace, never a whole-file rewrite),
+3. applies it only if the original code is found exactly once (otherwise nothing changes),
+4. creates a branch, commits, and opens a pull request for a human to review. Nothing is merged automatically.
+
+Add `GITHUB_TOKEN` to `.env`: a [fine-grained token](https://github.com/settings/personal-access-tokens/new) for your repo with **Contents** and **Pull requests** set to *Read and write*. PRs can only be opened on repos the token can write to.
+
 ## Try it
 
 `demo-vulnerable-app/` is a tiny Flask app with bugs planted on purpose (secret, SQL injection, XSS, command injection, old dependencies). Push this repo to GitHub and scan your own repo URL to see every scanner fire.
@@ -46,5 +58,5 @@ FastAPI · plain HTML/JS · semgrep · gitleaks · osv-scanner · Claude (`claud
 ## Roadmap
 
 - [x] Scan → explain → fix
-- [ ] "Open a Pull Request" button that applies the fix
+- [x] "Open a Pull Request" button that applies the fix
 - [ ] Deploy online
