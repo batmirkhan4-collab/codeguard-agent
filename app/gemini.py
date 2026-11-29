@@ -10,6 +10,8 @@ import json
 import os
 import time
 
+import httpx
+
 from google import genai
 from google.genai import types
 
@@ -31,7 +33,7 @@ def _generate(system: str, prompt: str, schema: dict) -> dict:
         try:
             response = client.models.generate_content(model=model, contents=prompt, config=config)
             return json.loads(response.text)
-        except genai.errors.ServerError as e:  # 5xx: overloaded / temporary
+        except (genai.errors.ServerError, httpx.TransportError) as e:  # overloaded (5xx) or dropped connection
             last_error = e
             print(f"[codeguard] gemini {model} busy, retrying...", flush=True)
             time.sleep(3)
