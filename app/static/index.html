@@ -68,7 +68,7 @@ $("f").onsubmit = async (e) => {
 
 function render(data) {
   const tools = Object.entries(data.tools).map(([k, v]) => `${esc(k)}: ${esc(v)}`).join(" · ");
-  let html = `<div class="summary"><b>${data.total > data.findings.length ? `Top ${data.findings.length} of ${data.total} findings` : `${data.findings.length} findings`}</b> · <span class="badge">${data.mode === "claude" ? "AI: Claude" : "offline mode"}</span><br>${esc(data.summary)}
+  let html = `<div class="summary"><b>${data.total > data.findings.length ? `Top ${data.findings.length} of ${data.total} findings` : `${data.findings.length} findings`}</b> · <span class="badge">${({claude: "AI: Claude", gemini: "AI: Gemini"})[data.mode] || "offline mode"}</span><br>${esc(data.summary)}
               <div class="tools">${tools}</div></div>`;
   for (const f of data.findings) {
     const ai = f.ai || {};

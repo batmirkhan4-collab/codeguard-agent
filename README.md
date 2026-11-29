@@ -18,11 +18,16 @@ Needs Python 3.10+ and git.
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt     # also installs semgrep
-cp .env.example .env                # then paste your Anthropic API key into .env
+cp .env.example .env                # then paste a Claude or free Gemini key into .env (optional)
 uvicorn app.main:app --reload
 ```
 
 Open http://localhost:8000 and paste a repo URL.
+
+**AI engines (pick one, or none):**
+- `ANTHROPIC_API_KEY` → Claude (`claude-opus-5-5`), the best explanations and fixes.
+- `GEMINI_API_KEY` → Google Gemini (`gemini-3.5-flash`), **free tier, no credit card**: get a key at https://aistudio.google.com/apikey. Note: Google may use free-tier prompts to improve its products, which is fine here because only public code is sent.
+- If both are set, Claude is used first and Gemini is the backup.
 
 **No API key? It still works.** Without `ANTHROPIC_API_KEY` (or if the Claude call fails) CodeGuard runs in **offline mode**: every finding gets a built-in plain-language explanation and fix for its vulnerability type (`app/offline.py`). With a key, Claude writes explanations and fixes for your actual code and flags false positives.
 
@@ -36,7 +41,7 @@ Optional but recommended: install [gitleaks](https://github.com/gitleaks/gitleak
 
 ## Stack
 
-FastAPI · plain HTML/JS · semgrep · gitleaks · osv-scanner · Claude (`claude-opus-5-5`, structured JSON output)
+FastAPI · plain HTML/JS · semgrep · gitleaks · osv-scanner · Claude (`claude-opus-5-5`) or Gemini (`gemini-3.5-flash`) with structured JSON output
 
 ## Roadmap
 

@@ -133,5 +133,5 @@ def explain(findings: list[dict]) -> dict:
         items.append({"index": i, "title": title, "severity": f["severity"], "false_positive": False,
                       "explanation": explanation, "fix": fix})
     summary = ("Offline mode: built-in explanations "
-               "(add ANTHROPIC_API_KEY to .env for code-specific explanations and fixes by Claude).")
+               "(add ANTHROPIC_API_KEY or a free GEMINI_API_KEY to .env for AI explanations of your actual code).")
     return {"summary": summary if findings else "No issues were found by the scanners.", "items": items}

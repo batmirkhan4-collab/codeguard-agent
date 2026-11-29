@@ -16,7 +16,7 @@ from pydantic import BaseModel
 
 load_dotenv()
 
-from app import ai, offline, scanners  # noqa: E402  (after load_dotenv so the API key is set)
+from app import ai, gemini, offline, scanners  # noqa: E402  (after load_dotenv so the API key is set)
 
 app = FastAPI(title="CodeGuard Agent")
 STATIC = Path(__file__).parent / "static"
@@ -45,15 +45,20 @@ def scan(req: ScanRequest):
         findings, status = scanners.scan(repo)
         print(f"[codeguard] scanners: {status}", flush=True)
         raw = [f.to_dict() for f in findings]
-        mode = "offline"
-        if os.getenv("ANTHROPIC_API_KEY"):
-            try:
-                review, mode = ai.explain(raw), "claude"
-            except Exception as e:  # bad key, no credits, network error: fall back to offline mode
-                review = offline.explain(raw)
-                review["summary"] += f" (Claude step failed: {type(e).__name__})"
-        else:
+        # try the AI engines in order; if one has no key or fails, use the next one
+        review, mode, errors = None, "offline", []
+        for name, key, engine in [("claude", "ANTHROPIC_API_KEY", ai),
+                                  ("gemini", "GEMINI_API_KEY", gemini)]:
+            if review is None and os.getenv(key):
+                try:
+                    review, mode = engine.explain(raw), name
+                except Exception as e:  # bad key, no credits, rate limit, network error
+                    print(f"[codeguard] {name} failed: {e!r}", flush=True)
+                    errors.append(f"{name} failed: {type(e).__name__}")
+        if review is None:
             review = offline.explain(raw)
+            if errors:
+                review["summary"] += " (" + "; ".join(errors) + ")"
 
         by_index = {item["index"]: item for item in review.get("items", [])}
         merged = [{**f, "ai": by_index.get(i)} for i, f in enumerate(raw)]
