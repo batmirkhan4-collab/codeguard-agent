@@ -33,6 +33,7 @@ def index():
 
 @app.post("/api/scan")
 def scan(req: ScanRequest):
+    print(f"[codeguard] scanning {req.repo_url}", flush=True)
     try:
         repo = scanners.clone_repo(req.repo_url)
     except ValueError as e:
@@ -42,6 +43,7 @@ def scan(req: ScanRequest):
 
     try:
         findings, status = scanners.scan(repo)
+        print(f"[codeguard] scanners: {status}", flush=True)
         raw = [f.to_dict() for f in findings]
         mode = "offline"
         if os.getenv("ANTHROPIC_API_KEY"):

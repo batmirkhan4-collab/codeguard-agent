@@ -52,7 +52,10 @@ $("f").onsubmit = async (e) => {
   try {
     const res = await fetch("/api/scan", { method:"POST", headers:{"Content-Type":"application/json"},
                                            body: JSON.stringify({ repo_url: $("url").value }) });
-    const data = await res.json();
+    const text = await res.text();
+    let data;
+    try { data = JSON.parse(text); }
+    catch { throw new Error(`Server answered ${res.status} ${res.statusText}: ${text.slice(0, 300) || "(empty response — check the terminal)"}`); }
     if (!res.ok) throw new Error(data.detail || "Scan failed");
     render(data);
     $("status").textContent = "";
