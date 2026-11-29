@@ -57,6 +57,7 @@ def scan(req: ScanRequest):
 
         by_index = {item["index"]: item for item in review.get("items", [])}
         merged = [{**f, "ai": by_index.get(i)} for i, f in enumerate(raw)]
-        return {"repo": req.repo_url, "mode": mode, "tools": status, "summary": review["summary"], "findings": merged}
+        total = status.pop("total", len(raw))
+        return {"repo": req.repo_url, "mode": mode, "tools": status, "total": total, "summary": review["summary"], "findings": merged}
     finally:
         shutil.rmtree(repo.parent, ignore_errors=True)

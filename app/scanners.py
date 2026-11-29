@@ -146,5 +146,12 @@ def scan(repo: Path) -> tuple[list[Finding], dict]:
             status[name] = f"ok, {len(found)} findings"
         except Exception as e:  # one broken tool must not kill the whole scan
             status[name] = f"error: {e}"
-    findings.sort(key=lambda f: SEVERITY_ORDER.get(f.severity, 9))
-    return findings[:MAX_FINDINGS], status
+    # the same line is often flagged by several rules: keep one finding per tool+file+line
+    seen, unique = set(), []
+    for f in sorted(findings, key=lambda f: SEVERITY_ORDER.get(f.severity, 9)):
+        key = (f.tool, f.file, f.line)
+        if key not in seen:
+            seen.add(key)
+            unique.append(f)
+    status["total"] = len(unique)
+    return unique[:MAX_FINDINGS], status
