@@ -16,7 +16,7 @@ from pydantic import BaseModel
 
 load_dotenv()
 
-from app import ai, scanners  # noqa: E402  (after load_dotenv so the API key is set)
+from app import ai, offline, scanners  # noqa: E402  (after load_dotenv so the API key is set)
 
 app = FastAPI(title="CodeGuard Agent")
 STATIC = Path(__file__).parent / "static"
@@ -43,16 +43,18 @@ def scan(req: ScanRequest):
     try:
         findings, status = scanners.scan(repo)
         raw = [f.to_dict() for f in findings]
-        if not os.getenv("ANTHROPIC_API_KEY"):
-            review = {"summary": "No ANTHROPIC_API_KEY in .env, so only raw scanner results are shown.", "items": []}
-        else:
+        mode = "offline"
+        if os.getenv("ANTHROPIC_API_KEY"):
             try:
-                review = ai.explain(raw)
-            except Exception as e:  # bad key, network error, ...: still show scanner results
-                review = {"summary": f"AI step failed ({type(e).__name__}); raw scanner results shown.", "items": []}
+                review, mode = ai.explain(raw), "claude"
+            except Exception as e:  # bad key, no credits, network error: fall back to offline mode
+                review = offline.explain(raw)
+                review["summary"] += f" (Claude step failed: {type(e).__name__})"
+        else:
+            review = offline.explain(raw)
 
         by_index = {item["index"]: item for item in review.get("items", [])}
         merged = [{**f, "ai": by_index.get(i)} for i, f in enumerate(raw)]
-        return {"repo": req.repo_url, "tools": status, "summary": review["summary"], "findings": merged}
+        return {"repo": req.repo_url, "mode": mode, "tools": status, "summary": review["summary"], "findings": merged}
     finally:
         shutil.rmtree(repo.parent, ignore_errors=True)

@@ -24,6 +24,10 @@ uvicorn app.main:app --reload
 
 Open http://localhost:8000 and paste a repo URL.
 
+**No API key? It still works.** Without `ANTHROPIC_API_KEY` (or if the Claude call fails) CodeGuard runs in **offline mode**: every finding gets a built-in plain-language explanation and fix for its vulnerability type (`app/offline.py`). With a key, Claude writes explanations and fixes for your actual code and flags false positives.
+
+**On Windows**, the easiest way is GitHub Codespaces (Code → Codespaces → Create codespace), because semgrep works best on Linux.
+
 Optional but recommended: install [gitleaks](https://github.com/gitleaks/gitleaks#installing) and [osv-scanner](https://google.github.io/osv-scanner/installation/). Missing tools are skipped and shown as "not installed".
 
 ## Try it
