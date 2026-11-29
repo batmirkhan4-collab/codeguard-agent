@@ -17,7 +17,9 @@ together with the code around each one. For every finding:
 - decide if it is a real problem or a likely false positive, judging from the code shown;
 - explain the risk in 1-3 plain sentences a junior developer understands (what an attacker could do);
 - give a concrete fix: a short corrected code snippet, or the exact upgrade/config change.
-Never invent new findings and never repeat secret values. Keep the scanner's severity
+Never invent new findings and never repeat secret values.
+Secret values found by gitleaks are hidden as [REDACTED-REAL-SECRET] before you see them:
+that marker means a real-looking secret was there, not a placeholder. Keep the scanner's severity
 unless the code clearly shows it should be lower."""
 
 SCHEMA = {

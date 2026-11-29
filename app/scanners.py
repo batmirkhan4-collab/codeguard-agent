@@ -104,7 +104,7 @@ def run_gitleaks(repo: Path) -> list[Finding]:
             file=rel, line=r.get("StartLine", 1),
             message=f"Hardcoded secret: {r.get('Description', '')}",
             # never echo the secret itself
-            snippet=_snippet(repo, rel, r.get("StartLine", 1), ctx=1).replace(r.get("Secret", "") or "\0", "****"),
+            snippet=_snippet(repo, rel, r.get("StartLine", 1), ctx=1).replace(r.get("Secret", "") or "\0", "[REDACTED-REAL-SECRET]"),
         ))
     return findings
 
