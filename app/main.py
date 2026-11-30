@@ -92,8 +92,11 @@ def run_scan(job_id: str, repo_url: str):
     print(f"[codeguard] scanning {repo_url}", flush=True)
     try:
         repo = scanners.clone_repo(repo_url)
-    except subprocess.CalledProcessError:
-        job.update(state="error", error="Could not clone the repo. Is it public?")
+    except subprocess.CalledProcessError as e:
+        detail = (e.stderr or b"").decode(errors="replace").strip().splitlines()
+        print(f"[codeguard] git clone failed: {detail}", flush=True)
+        job.update(state="error", error="Could not clone the repo. Is it public? "
+                                        + (f"(git: {detail[-1][:200]})" if detail else ""))
         return
     except Exception as e:
         job.update(state="error", error=str(e))

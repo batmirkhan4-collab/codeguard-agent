@@ -182,6 +182,7 @@ def scan(repo: Path) -> tuple[list[Finding], dict]:
     # Dependency findings all point at line 1 of a lockfile, so those are keyed by rule instead.
     seen, unique = set(), []
     for f in sorted(findings, key=lambda f: SEVERITY_ORDER.get(f.severity, 9)):
+        f.file = f.file.replace("\\", "/")  # Windows paths -> GitHub-style paths (needed for PRs)
         key = (f.file, f.rule) if f.tool == "osv-scanner" else (f.file, f.line)
         if key not in seen:
             seen.add(key)
