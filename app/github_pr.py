@@ -50,6 +50,25 @@ def _client(token: str, transport=None) -> httpx.Client:
     })
 
 
+RETRIES = 3
+
+
+def _send(gh: httpx.Client, method: str, url: str, **kw) -> httpx.Response:
+    """Send a request, retrying if the connection drops.
+
+    GitHub sometimes closes an idle keep-alive connection while the AI is writing the fix,
+    which shows up as "RemoteProtocolError: Server disconnected". A retry opens a fresh connection.
+    """
+    for attempt in range(RETRIES):
+        try:
+            return gh.request(method, url, **kw)
+        except httpx.TransportError as e:
+            if attempt == RETRIES - 1:
+                raise FixError(f"Lost the connection to GitHub ({type(e).__name__}). Please try again.") from e
+            print(f"[codeguard] GitHub connection dropped ({type(e).__name__}), retrying...", flush=True)
+            time.sleep(1 + attempt)
+
+
 def _check(r: httpx.Response, what: str):
     if r.status_code in (401, 403):
         raise FixError(f"GitHub refused to {what} ({r.status_code}). Check that GITHUB_TOKEN has access to this "
@@ -71,8 +90,8 @@ def open_fix_pr(repo_url: str, finding: dict, engine, step=lambda s: None, trans
 
     with _client(token, transport) as gh:
         step("Reading the file from GitHub…")
-        base = _check(gh.get(f"/repos/{owner}/{repo}"), "read the repo")["default_branch"]
-        f = _check(gh.get(f"/repos/{owner}/{repo}/contents/{path}", params={"ref": base}), f"read {path}")
+        base = _check(_send(gh, "GET", f"/repos/{owner}/{repo}"), "read the repo")["default_branch"]
+        f = _check(_send(gh, "GET", f"/repos/{owner}/{repo}/contents/{path}", params={"ref": base}), f"read {path}")
         if f.get("size", 0) > MAX_FILE_BYTES:
             raise FixError("This file is too big to fix automatically.")
         text = base64.b64decode(f["content"]).decode("utf-8", errors="strict")
@@ -84,12 +103,13 @@ def open_fix_pr(repo_url: str, finding: dict, engine, step=lambda s: None, trans
             raise FixError("The AI's fix did not change anything.")
 
         step("Creating a branch and committing the fix…")
-        sha = _check(gh.get(f"/repos/{owner}/{repo}/git/ref/heads/{base}"), "read the main branch")["object"]["sha"]
+        sha = _check(_send(gh, "GET", f"/repos/{owner}/{repo}/git/ref/heads/{base}"), "read the main branch")["object"]["sha"]
         branch = f"codeguard/fix-{finding.get('rule', 'issue')[:30]}-{int(time.time())}"
         branch = re.sub(r"[^\w./-]", "-", branch)
-        _check(gh.post(f"/repos/{owner}/{repo}/git/refs", json={"ref": f"refs/heads/{branch}", "sha": sha}),
-               "create a branch")
-        _check(gh.put(f"/repos/{owner}/{repo}/contents/{path}", json={
+        r = _send(gh, "POST", f"/repos/{owner}/{repo}/git/refs", json={"ref": f"refs/heads/{branch}", "sha": sha})
+        if not (r.status_code == 422 and "already exists" in r.text):  # a retry may find it already created
+            _check(r, "create a branch")
+        _check(_send(gh, "PUT", f"/repos/{owner}/{repo}/contents/{path}", json={
             "message": patch["title"],
             "content": base64.b64encode(new_text.encode()).decode(),
             "sha": f["sha"],
@@ -102,7 +122,7 @@ def open_fix_pr(repo_url: str, finding: dict, engine, step=lambda s: None, trans
                 f"in `{path}` line {finding.get('line')} (severity: {finding.get('severity')}).\n\n"
                 "_This fix was written by AI. Please review and test it before merging._\n\n"
                 "🛡️ Opened by [CodeGuard Agent](https://github.com/batmirkhan4-collab/codeguard-agent)")
-        pr = _check(gh.post(f"/repos/{owner}/{repo}/pulls", json={
+        pr = _check(_send(gh, "POST", f"/repos/{owner}/{repo}/pulls", json={
             "title": f"🛡️ {patch['title']}", "head": branch, "base": base, "body": body,
         }), "open the pull request")
         return pr["html_url"]
