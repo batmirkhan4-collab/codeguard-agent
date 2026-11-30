@@ -111,10 +111,11 @@ $("f").onsubmit = async (e) => {
 
 function render(data) {
   lastScan = data;
-  const canFix = data.mode !== "offline";
+  const canFix = data.mode !== "offline" && data.pr_enabled;
   const tools = Object.entries(data.tools).map(([k, v]) => `${esc(k)}: ${esc(v)}`).join(" · ");
   let html = `<div class="summary"><b>${data.total > data.findings.length ? `Top ${data.findings.length} of ${data.total} findings` : `${data.findings.length} findings`}</b> · <span class="badge">${({claude: "AI: Claude", gemini: "AI: Gemini"})[data.mode] || "offline mode"}</span><br>${esc(data.summary)}
-              <div class="tools">${tools}</div></div>`;
+              <div class="tools">${tools}</div>
+              ${data.mode !== "offline" && !data.pr_enabled ? `<div class="tools">🔧 The "Open Pull Request with fix" button is turned off on this public demo. Run CodeGuard yourself with a GitHub token to use it (see the <a href="https://github.com/batmirkhan4-collab/codeguard-agent">README</a>).</div>` : ""}</div>`;
   data.findings.forEach((f, i) => {
     const ai = f.ai || {};
     const sev = ai.severity || f.severity;

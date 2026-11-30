@@ -27,6 +27,22 @@ from app import ai, gemini, github_pr, offline, scanners  # noqa: E402  (after l
 app = FastAPI(title="CodeGuard Agent")
 STATIC = Path(__file__).parent / "static"
 JOBS: dict[str, dict] = {}   # job id -> {"state": running|done|error, "step": str, "result"/"error": ...}
+MAX_JOBS = 300                # forget the oldest jobs so memory does not grow forever
+# A public demo server is small: only run a few scans at the same time.
+SCAN_SLOTS = threading.BoundedSemaphore(int(os.getenv("MAX_PARALLEL_SCANS", "2")))
+
+
+def _new_job(step: str) -> str:
+    while len(JOBS) >= MAX_JOBS:
+        JOBS.pop(next(iter(JOBS)))
+    job_id = uuid.uuid4().hex[:12]
+    JOBS[job_id] = {"state": "running", "step": step}
+    return job_id
+
+
+def pr_enabled() -> bool:
+    """The PR button needs an AI key and a GitHub token. Public demos leave GITHUB_TOKEN empty."""
+    return bool(os.getenv("GITHUB_TOKEN") and (os.getenv("ANTHROPIC_API_KEY") or os.getenv("GEMINI_API_KEY")))
 
 
 class ScanRequest(BaseModel):
@@ -47,8 +63,9 @@ def index():
 def start_scan(req: ScanRequest):
     if not scanners.GITHUB_URL.match(req.repo_url.strip()):
         raise HTTPException(400, "Please paste a public GitHub repo URL like https://github.com/owner/repo")
-    job_id = uuid.uuid4().hex[:12]
-    JOBS[job_id] = {"state": "running", "step": "Cloning the repo…"}
+    if not SCAN_SLOTS.acquire(blocking=False):
+        raise HTTPException(429, "The server is busy with other scans. Please try again in a minute.")
+    job_id = _new_job("Cloning the repo…")
     threading.Thread(target=run_scan, args=(job_id, req.repo_url), daemon=True).start()
     return {"job_id": job_id}
 
@@ -60,9 +77,9 @@ def start_fix(req: FixRequest):
     if engine is None:
         raise HTTPException(400, "Fixing needs an AI: add ANTHROPIC_API_KEY or GEMINI_API_KEY to .env.")
     if not os.getenv("GITHUB_TOKEN"):
-        raise HTTPException(400, "Add GITHUB_TOKEN to .env to open pull requests (see README).")
-    job_id = uuid.uuid4().hex[:12]
-    JOBS[job_id] = {"state": "running", "step": "Starting…"}
+        raise HTTPException(400, "Opening pull requests is turned off here (no GITHUB_TOKEN). "
+                                 "Run CodeGuard yourself with your own token to use it (see README).")
+    job_id = _new_job("Starting…")
 
     def run():
         job = JOBS[job_id]
@@ -88,7 +105,13 @@ def scan_status(job_id: str):
 
 
 def run_scan(job_id: str, repo_url: str):
-    job = JOBS[job_id]
+    try:
+        _run_scan(JOBS[job_id], repo_url)
+    finally:
+        SCAN_SLOTS.release()
+
+
+def _run_scan(job: dict, repo_url: str):
     print(f"[codeguard] scanning {repo_url}", flush=True)
     try:
         repo = scanners.clone_repo(repo_url)
@@ -128,7 +151,8 @@ def run_scan(job_id: str, repo_url: str):
         merged = [{**f, "ai": by_index.get(i)} for i, f in enumerate(raw)]
         total = status.pop("total", len(raw))
         job.update(state="done", result={"repo": repo_url, "mode": mode, "tools": status, "total": total,
-                                         "summary": review["summary"], "findings": merged})
+                                         "summary": review["summary"], "findings": merged,
+                                         "pr_enabled": pr_enabled()})
         print(f"[codeguard] done ({mode})", flush=True)
     except Exception as e:
         print(f"[codeguard] scan failed: {e!r}", flush=True)
