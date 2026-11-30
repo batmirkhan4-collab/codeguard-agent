@@ -2,13 +2,14 @@
 # Do not deploy. Every bug here is on purpose.
 import sqlite3
 import subprocess
+import os
 
 from flask import Flask, request
 
 app = Flask(__name__)
 
 # 1. Hardcoded secret (fake key, gitleaks should catch it)
-api_key = "9f8e7d6c5b4a39281706f5e4d3c2b1a0"
+api_key = os.environ.get("API_KEY")
 
 
 @app.route("/user")
