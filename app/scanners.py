@@ -77,15 +77,33 @@ def run_semgrep(repo: Path) -> list[Finding]:
     findings = []
     for r in data.get("results", []):
         rel, line = r["path"], r["start"]["line"]
+        rule = r["check_id"].split(".")[-1]
+        snippet = _snippet(repo, rel, line)
+        if SECRET_RULE.search(rule):
+            snippet = _mask_secrets(snippet, line)
         findings.append(Finding(
             tool="semgrep",
-            rule=r["check_id"].split(".")[-1],
+            rule=rule,
             severity=sev_map.get(r["extra"].get("severity", ""), "medium"),
             file=rel, line=line,
             message=r["extra"].get("message", "").strip(),
-            snippet=_snippet(repo, rel, line),
+            snippet=snippet,
         ))
     return findings
+
+
+SECRET_RULE = re.compile(r"secret|password|passwd|api.?key|token|credential|private.?key", re.I)
+QUOTED = re.compile(r"""(["'])[^"'\s]{8,}\1""")
+
+
+def _mask_secrets(snippet: str, line: int) -> str:
+    """Hide long quoted strings on the flagged line, so the UI and the AI never see the secret."""
+    out = []
+    for row in snippet.splitlines():
+        if row.lstrip().startswith(f"{line} |"):
+            row = QUOTED.sub('"[REDACTED-REAL-SECRET]"', row)
+        out.append(row)
+    return "\n".join(out)
 
 
 # ---------- gitleaks: hardcoded secrets (API keys, passwords, tokens) ----------
@@ -146,10 +164,12 @@ def scan(repo: Path) -> tuple[list[Finding], dict]:
             status[name] = f"ok, {len(found)} findings"
         except Exception as e:  # one broken tool must not kill the whole scan
             status[name] = f"error: {e}"
-    # the same line is often flagged by several rules: keep one finding per tool+file+line
+    # the same line is often flagged by several rules or tools (e.g. a secret found by both
+    # gitleaks and semgrep): keep one finding per file+line, the most severe one.
+    # Dependency findings all point at line 1 of a lockfile, so those are keyed by rule instead.
     seen, unique = set(), []
     for f in sorted(findings, key=lambda f: SEVERITY_ORDER.get(f.severity, 9)):
-        key = (f.tool, f.file, f.line)
+        key = (f.file, f.rule) if f.tool == "osv-scanner" else (f.file, f.line)
         if key not in seen:
             seen.add(key)
             unique.append(f)
