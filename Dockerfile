@@ -8,7 +8,7 @@ ARG GITLEAKS_VERSION=8.28.0
 RUN apt-get update && apt-get install -y --no-install-recommends git curl ca-certificates \
  && curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
     | tar -xz -C /usr/local/bin gitleaks \
- && curl -sSfL -o /usr/local/bin/osv-scanner "https://github.com/google/osv-scanner/releases/latest/download/osv-scanner_linux_amd64" \
+ && curl -sSfL -o /usr/local/bin/osv-scanner "https://github.com/google/osv-scanner/releases/download/v2.0.0/osv-scanner_linux_amd64" \
  && chmod +x /usr/local/bin/osv-scanner \
  && apt-get purge -y curl && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
 

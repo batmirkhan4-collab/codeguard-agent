@@ -4,6 +4,7 @@ Findings come from real tools (semgrep, gitleaks, osv-scanner), not from the LLM
 Each scanner is optional: if a tool is not installed, it is skipped and reported.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -16,6 +17,7 @@ from pathlib import Path
 GITHUB_URL = re.compile(r"^https://github\.com/[\w.-]+/[\w.-]+/?$")
 MAX_FINDINGS = 40          # keep the LLM step cheap and the UI readable
 SCAN_TIMEOUT = 300         # seconds per tool
+OSV_TIMEOUT = int(os.getenv("OSV_TIMEOUT", "90"))  # dependency check must not hold the whole scan
 SEMGREP_CONFIG = os.getenv("CODEGUARD_SEMGREP_CONFIG", "p/default")  # rules from semgrep.dev registry
 
 
@@ -56,9 +58,12 @@ def _snippet(repo: Path, rel: str, line: int, ctx: int = 3) -> str:
     return "\n".join(f"{i + 1:>4} | {lines[i]}" for i in range(start, end))
 
 
-def _run(cmd: list[str], cwd: Path, ok_codes=(0, 1)) -> str:
+def _run(cmd: list[str], cwd: Path, ok_codes=(0, 1), timeout: int = SCAN_TIMEOUT) -> str:
     """Run a tool and return stdout. Exit code 1 usually means "issues found", which is fine."""
-    proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=SCAN_TIMEOUT)
+    try:
+        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"timed out after {timeout} seconds") from None
     if proc.returncode not in ok_codes or not proc.stdout.strip() and proc.returncode != 0:
         last = (proc.stderr.strip().splitlines() or ["unknown error"])[-1]
         raise RuntimeError(last[:200])
@@ -130,7 +135,10 @@ def run_gitleaks(repo: Path) -> list[Finding]:
 # ---------- osv-scanner: dependencies with known CVEs ----------
 
 def run_osv(repo: Path) -> list[Finding]:
-    out = _run(["osv-scanner", "scan", "source", "-r", "--format", "json", "."], repo)
+    # --no-resolve: check only the versions written in the manifests. Resolving every transitive
+    # dependency takes minutes on a small server.
+    out = _run(["osv-scanner", "scan", "source", "-r", "--no-resolve", "--format", "json", "."], repo,
+               timeout=OSV_TIMEOUT)
     findings = []
     for res in json.loads(out or "{}").get("results", []):
         rel = _relative(repo, res.get("source", {}).get("path", ""))
@@ -167,16 +175,21 @@ SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 def scan(repo: Path) -> tuple[list[Finding], dict]:
     """Run every installed scanner. Returns (findings, status per tool)."""
     findings, status = [], {}
-    for name, fn in SCANNERS.items():
+
+    def run_one(name, fn):
         if not shutil.which(name):
-            status[name] = "not installed (skipped)"
-            continue
+            return name, None, "not installed (skipped)"
         try:
             found = fn(repo)
-            findings += found
-            status[name] = f"ok, {len(found)} findings"
+            return name, found, f"ok, {len(found)} findings"
         except Exception as e:  # one broken tool must not kill the whole scan
-            status[name] = f"error: {e}"
+            return name, None, f"error: {e}"
+
+    # the tools are independent, so run them at the same time
+    with ThreadPoolExecutor(max_workers=len(SCANNERS)) as pool:
+        for name, found, state in pool.map(lambda item: run_one(*item), SCANNERS.items()):
+            status[name] = state
+            findings += found or []
     # the same line is often flagged by several rules or tools (e.g. a secret found by both
     # gitleaks and semgrep): keep one finding per file+line, the most severe one.
     # Dependency findings all point at line 1 of a lockfile, so those are keyed by rule instead.
