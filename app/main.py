@@ -54,7 +54,13 @@ class FixRequest(BaseModel):
     finding: dict
 
 
-@app.get("/")
+@app.get("/health")
+def health():
+    """For hosting platforms that check whether the app is up."""
+    return {"ok": True}
+
+
+@app.api_route("/", methods=["GET", "HEAD"])   # some hosts check the site with a HEAD request
 def index():
     return FileResponse(STATIC / "index.html")
 
