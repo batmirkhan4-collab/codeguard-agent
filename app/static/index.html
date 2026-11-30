@@ -147,7 +147,7 @@ function render(data) {
       <p>${esc(ai.explanation || f.message)}</p>
       ${ai.explanation && f.message ? `<p class="where">Scanner note (${esc(f.rule)}): ${esc(f.message)}</p>` : ""}
       ${f.snippet ? `<pre>${esc(f.snippet)}</pre>` : ""}
-      ${ai.fix ? `<details open><summary>Suggested fix</summary><pre>${esc(ai.fix)}</pre></details>` : ""}
+      ${ai.fix ? `<details open><summary>Suggested fix</summary><pre style="white-space:pre-wrap">${esc(ai.fix)}</pre></details>` : ""}
       ${canFix && f.tool !== "osv-scanner" && !ai.false_positive
         ? `<div class="pr"><button class="small" onclick="showFix(${i}, this)">👀 Show the fix</button>
            ${data.pr_enabled ? `<button class="small" onclick="openPR(${i}, this)">🔧 Open Pull Request with fix</button>` : ""}
