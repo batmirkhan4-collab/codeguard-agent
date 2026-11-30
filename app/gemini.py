@@ -12,6 +12,12 @@ import time
 
 import httpx
 
+try:  # newer google-genai versions use the httpx2 package: catch its network errors too
+    import httpx2
+    NETWORK_ERRORS = (httpx.TransportError, httpx2.TransportError)
+except ImportError:
+    NETWORK_ERRORS = (httpx.TransportError,)
+
 from google import genai
 from google.genai import types
 
@@ -33,7 +39,7 @@ def _generate(system: str, prompt: str, schema: dict) -> dict:
         try:
             response = client.models.generate_content(model=model, contents=prompt, config=config)
             return json.loads(response.text)
-        except (genai.errors.ServerError, httpx.TransportError) as e:  # overloaded (5xx) or dropped connection
+        except (genai.errors.ServerError, *NETWORK_ERRORS) as e:  # overloaded (5xx) or dropped connection
             last_error = e
             print(f"[codeguard] gemini {model} busy, retrying...", flush=True)
             time.sleep(3)
