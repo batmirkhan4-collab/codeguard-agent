@@ -9,11 +9,14 @@ The PR is never merged automatically: a human reviews it.
 """
 
 import base64
+import difflib
 import os
 import re
 import time
 
 import httpx
+
+from app.scanners import QUOTED, SECRET_RULE
 
 API = "https://api.github.com"
 MAX_FILE_BYTES = 200_000
@@ -126,3 +129,43 @@ def open_fix_pr(repo_url: str, finding: dict, engine, step=lambda s: None, trans
             "title": f"🛡️ {patch['title']}", "head": branch, "base": base, "body": body,
         }), "open the pull request")
         return pr["html_url"]
+
+
+def _is_secret(finding: dict) -> bool:
+    return finding.get("tool") == "gitleaks" or bool(SECRET_RULE.search(finding.get("rule", "")))
+
+
+def preview_fix(repo_url: str, finding: dict, engine, step=lambda s: None, transport=None) -> dict:
+    """Show the AI's fix as a diff without changing anything on GitHub (no token needed).
+    Used by the public demo, where opening pull requests is turned off."""
+    owner, repo = parse_repo(repo_url)
+    path = finding["file"]
+    step("Reading the file from GitHub…")
+    url = f"https://raw.githubusercontent.com/{owner}/{repo}/HEAD/{path}"
+    with httpx.Client(timeout=30, transport=transport, follow_redirects=True,
+                      headers={"User-Agent": "codeguard-agent"}) as client:
+        try:
+            r = client.get(url)
+        except httpx.TransportError as e:
+            raise FixError(f"Could not reach GitHub ({type(e).__name__}). Please try again.") from e
+    if r.status_code != 200:
+        raise FixError(f"Could not read {path} from GitHub ({r.status_code}).")
+    if len(r.content) > MAX_FILE_BYTES:
+        raise FixError("This file is too big to fix automatically.")
+    text = r.text
+    if _is_secret(finding):
+        # this page is public: never show (or send to the AI) the real secret, only a placeholder
+        lines = text.splitlines(keepends=True)
+        i = int(finding.get("line") or 0) - 1
+        if 0 <= i < len(lines):
+            lines[i] = QUOTED.sub('"[REDACTED-REAL-SECRET]"', lines[i])
+        text = "".join(lines)
+
+    step("AI is writing the fix…")
+    patch = engine.fix(finding, text)
+    new_text = apply_edits(text, patch["edits"])
+    if new_text == text:
+        raise FixError("The AI's fix did not change anything.")
+    diff = "".join(difflib.unified_diff(text.splitlines(keepends=True), new_text.splitlines(keepends=True),
+                                        fromfile=f"a/{path}", tofile=f"b/{path}", n=2))
+    return {"title": patch["title"], "body": patch["body"], "diff": diff}

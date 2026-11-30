@@ -103,6 +103,29 @@ def start_fix(req: FixRequest):
     return {"job_id": job_id}
 
 
+@app.post("/api/preview")
+def start_preview(req: FixRequest):
+    """Show the AI fix as a diff, without touching GitHub (works on the public demo)."""
+    engine = ai if os.getenv("ANTHROPIC_API_KEY") else gemini if os.getenv("GEMINI_API_KEY") else None
+    if engine is None:
+        raise HTTPException(400, "Showing a fix needs an AI: add ANTHROPIC_API_KEY or GEMINI_API_KEY to .env.")
+    job_id = _new_job("Starting…")
+
+    def run():
+        job = JOBS[job_id]
+        try:
+            job.update(state="done", result=github_pr.preview_fix(req.repo_url, req.finding, engine,
+                                                                  step=lambda s: job.update(step=s)))
+        except github_pr.FixError as e:
+            job.update(state="error", error=str(e))
+        except Exception as e:
+            print(f"[codeguard] preview failed: {e!r}", flush=True)
+            job.update(state="error", error=f"Could not write a fix: {type(e).__name__}"[:300])
+
+    threading.Thread(target=run, daemon=True).start()
+    return {"job_id": job_id}
+
+
 @app.get("/api/scan/{job_id}")
 def scan_status(job_id: str):
     if job_id not in JOBS:

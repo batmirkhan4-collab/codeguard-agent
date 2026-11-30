@@ -29,7 +29,11 @@
   pre { background:#0b0d11; padding:12px; border-radius:8px; overflow-x:auto; font-size:13px; }
   details summary { cursor:pointer; color:var(--accent); }
   .pr { margin-top:10px; font-size:14px; color:var(--muted); }
-  .pr a { color:var(--accent); }
+  .pr a, .tools a { color:var(--accent); }
+  .diff { margin-top:8px; }
+  .diff .add { color:#4ade80; background:#4ade8014; display:block; }
+  .diff .del { color:#f87171; background:#f8717114; display:block; }
+  .diff .hunk { color:var(--muted); display:block; }
   button.small { padding:8px 14px; font-size:14px; }
 </style>
 </head>
@@ -91,6 +95,23 @@ async function openPR(i, btn) {
   }
 }
 
+async function showFix(i, btn) {
+  const out = $(`pr-${i}`);
+  btn.disabled = true;
+  out.textContent = "Starting…";
+  try {
+    const { job_id } = await api("/api/preview", { method:"POST", headers:{"Content-Type":"application/json"},
+                                                   body: JSON.stringify({ repo_url: lastScan.repo, finding: lastScan.findings[i] }) });
+    const r = await waitForJob(job_id, (s) => out.textContent = s);
+    const lines = r.diff.split("\n").filter(l => !l.startsWith("---") && !l.startsWith("+++")).map(l =>
+      `<span class="${l.startsWith("+") ? "add" : l.startsWith("-") ? "del" : l.startsWith("@@") ? "hunk" : ""}">${esc(l) || " "}</span>`);
+    out.innerHTML = `<b>${esc(r.title)}</b><br>${esc(r.body)}<pre class="diff">${lines.join("")}</pre>`;
+  } catch (err) {
+    out.textContent = "⚠️ " + err.message;
+  }
+  btn.disabled = false;
+}
+
 $("f").onsubmit = async (e) => {
   e.preventDefault();
   $("go").disabled = true; $("out").innerHTML = "";
@@ -111,11 +132,11 @@ $("f").onsubmit = async (e) => {
 
 function render(data) {
   lastScan = data;
-  const canFix = data.mode !== "offline" && data.pr_enabled;
+  const canFix = data.mode !== "offline";
   const tools = Object.entries(data.tools).map(([k, v]) => `${esc(k)}: ${esc(v)}`).join(" · ");
   let html = `<div class="summary"><b>${data.total > data.findings.length ? `Top ${data.findings.length} of ${data.total} findings` : `${data.findings.length} findings`}</b> · <span class="badge">${({claude: "AI: Claude", gemini: "AI: Gemini"})[data.mode] || "offline mode"}</span><br>${esc(data.summary)}
               <div class="tools">${tools}</div>
-              ${data.mode !== "offline" && !data.pr_enabled ? `<div class="tools">🔧 The "Open Pull Request with fix" button is turned off on this public demo. Run CodeGuard yourself with a GitHub token to use it (see the <a href="https://github.com/batmirkhan4-collab/codeguard-agent">README</a>).</div>` : ""}</div>`;
+              ${data.mode !== "offline" && !data.pr_enabled ? `<div class="tools">👀 Press "Show the fix" to see the exact code change the AI writes. Opening a real pull request is turned off on this public demo: run CodeGuard yourself with a GitHub token to use it (see the <a href="https://github.com/batmirkhan4-collab/codeguard-agent">README</a>).</div>` : ""}</div>`;
   data.findings.forEach((f, i) => {
     const ai = f.ai || {};
     const sev = ai.severity || f.severity;
@@ -128,7 +149,9 @@ function render(data) {
       ${f.snippet ? `<pre>${esc(f.snippet)}</pre>` : ""}
       ${ai.fix ? `<details open><summary>Suggested fix</summary><pre>${esc(ai.fix)}</pre></details>` : ""}
       ${canFix && f.tool !== "osv-scanner" && !ai.false_positive
-        ? `<div class="pr"><button class="small" onclick="openPR(${i}, this)">🔧 Open Pull Request with fix</button> <span id="pr-${i}"></span></div>` : ""}
+        ? `<div class="pr"><button class="small" onclick="showFix(${i}, this)">👀 Show the fix</button>
+           ${data.pr_enabled ? `<button class="small" onclick="openPR(${i}, this)">🔧 Open Pull Request with fix</button>` : ""}
+           <div id="pr-${i}"></div></div>` : ""}
     </div>`;
   });
   $("out").innerHTML = html;
