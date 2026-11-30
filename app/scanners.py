@@ -133,18 +133,31 @@ def run_osv(repo: Path) -> list[Finding]:
     out = _run(["osv-scanner", "scan", "source", "-r", "--format", "json", "."], repo)
     findings = []
     for res in json.loads(out or "{}").get("results", []):
-        rel = res.get("source", {}).get("path", "")
-        rel = str(Path(rel).relative_to(repo)) if rel.startswith(str(repo)) else rel
+        rel = _relative(repo, res.get("source", {}).get("path", ""))
         for pkg in res.get("packages", []):
+            vulns = pkg.get("vulnerabilities", [])
+            if not vulns:
+                continue
             name = pkg["package"]["name"]
             version = pkg["package"].get("version", "?")
-            for v in pkg.get("vulnerabilities", []):
-                findings.append(Finding(
-                    tool="osv-scanner", rule=v["id"], severity="high",
-                    file=rel, line=1,
-                    message=f"{name}@{version}: {v.get('summary', 'known vulnerability')}",
-                ))
+            ids = [v["id"] for v in vulns]
+            # one finding per vulnerable package, not per CVE (an old package can have dozens)
+            summary = next((v.get("summary") for v in vulns if v.get("summary")), "known vulnerabilities")
+            findings.append(Finding(
+                tool="osv-scanner", rule=f"vulnerable-dependency-{name}", severity="high",
+                file=rel, line=1,
+                message=(f"{name}=={version} has {len(ids)} known vulnerabilit{'y' if len(ids) == 1 else 'ies'} "
+                         f"({', '.join(ids[:5])}{', …' if len(ids) > 5 else ''}). Example: {summary}"),
+            ))
     return findings
+
+
+def _relative(repo: Path, path: str) -> str:
+    """osv-scanner reports absolute paths (with / even on Windows): make them relative to the repo."""
+    try:
+        return Path(path).resolve().relative_to(repo.resolve()).as_posix()
+    except (ValueError, OSError):
+        return path
 
 
 SCANNERS = {"semgrep": run_semgrep, "gitleaks": run_gitleaks, "osv-scanner": run_osv}
